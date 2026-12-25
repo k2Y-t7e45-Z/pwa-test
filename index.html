@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GitHub Pages Test</title>
+  <style>
+    body {
+      font-family: -apple-system, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100svh;
+      margin: 0;
+      background: #0f172a;
+      color: #f8fafc;
+      text-align: center;
+    }
+    .box { padding: 24px; }
+    button {
+      margin-top: 16px;
+      padding: 12px 20px;
+      font-size: 16px;
+      border: none;
+      border-radius: 10px;
+      background: #38bdf8;
+      color: #0f172a;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>公開成功</h1>
+    <p id="msg">GitHub Pagesの動作確認OKです。</p>
+    <button onclick="document.getElementById('msg').textContent = new Date().toLocaleTimeString('ja-JP') + ' にタップされました';">
+      動作テスト
+    </button>
+  </div>
+</body>
+</html>
