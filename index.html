@@ -2,40 +2,498 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GitHub Pages Test</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>GPS & 加速度 速度計</title>
   <style>
+    * { box-sizing: border-box; }
     body {
-      font-family: -apple-system, sans-serif;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      min-height: 100svh;
       margin: 0;
+      min-height: 100svh;
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
       background: #0f172a;
       color: #f8fafc;
-      text-align: center;
+      padding: calc(12px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
-    .box { padding: 24px; }
-    button {
-      margin-top: 16px;
-      padding: 12px 20px;
-      font-size: 16px;
-      border: none;
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    .card {
+      background: #1e293b;
+      border-radius: 14px;
+      padding: 14px 16px;
+      border: 1px solid #334155;
+    }
+    .label {
+      font-size: 13px;
+      color: #94a3b8;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .speed-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: flex-end;
+      gap: 6px;
+      margin: 4px 0;
+    }
+    .speed {
+      font-size: 56px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.05;
+    }
+    .unit {
+      font-size: 18px;
+      color: #94a3b8;
+    }
+    #gps-speed { color: #38bdf8; }
+    #acc-speed { color: #4ade80; }
+    .sub {
+      font-size: 12px;
+      color: #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      font-variant-numeric: tabular-nums;
+    }
+    .diff-bar {
+      background: #1e293b;
       border-radius: 10px;
+      padding: 10px 14px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+      border: 1px solid #334155;
+    }
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      padding: 14px 10px;
+      font-size: 15px;
+      font-weight: 700;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    #btn-toggle {
+      grid-column: span 2;
       background: #38bdf8;
       color: #0f172a;
-      font-weight: bold;
+      font-size: 17px;
+    }
+    #btn-toggle.running {
+      background: #ef4444;
+      color: #fff;
+    }
+    #btn-calib { background: #f59e0b; color: #0f172a; }
+    #btn-sync  { background: #334155; color: #f8fafc; }
+    .settings {
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border: 1px solid #334155;
+    }
+    .setting-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    select {
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .debug {
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px;
+      color: #94a3b8;
+      line-height: 1.5;
+      word-break: break-all;
+    }
+    .status-msg {
+      text-align: center;
+      font-size: 12px;
+      color: #fbbf24;
+      min-height: 16px;
     }
   </style>
 </head>
 <body>
-  <div class="box">
-    <h1>公開成功</h1>
-    <p id="msg">GitHub Pagesの動作確認OKです。</p>
-    <button onclick="document.getElementById('msg').textContent = new Date().toLocaleTimeString('ja-JP') + ' にタップされました';">
-      動作テスト
-    </button>
+  <div class="grid">
+    <!-- GPS速度計 -->
+    <div class="card">
+      <div class="label">
+        <span>GPS 速度</span>
+        <span id="gps-acc">精度: -- m</span>
+      </div>
+      <div class="speed-row">
+        <span class="speed" id="gps-speed">--.-</span>
+        <span class="unit">km/h</span>
+      </div>
+      <div class="sub">
+        <span id="gps-raw">生値: -- m/s</span>
+        <span id="gps-dt">更新: --</span>
+      </div>
+    </div>
+
+    <!-- 加速度センサー速度計 -->
+    <div class="card">
+      <div class="label">
+        <span>加速度 速度（積分）</span>
+        <span id="acc-hz">周期: -- ms</span>
+      </div>
+      <div class="speed-row">
+        <span class="speed" id="acc-speed">0.0</span>
+        <span class="unit">km/h</span>
+      </div>
+      <div class="sub">
+        <span id="acc-fwd">前後G: 0.00 m/s²</span>
+        <span id="calib-state">校正: 未実施</span>
+      </div>
+    </div>
   </div>
+
+  <!-- 差分表示 -->
+  <div class="diff-bar">
+    <span>速度差（加速度 − GPS）</span>
+    <strong id="speed-diff">--.- km/h</strong>
+  </div>
+
+  <div class="status-msg" id="status-msg">「計測開始」を押してセンサーを許可してください</div>
+
+  <!-- 操作ボタン -->
+  <div class="controls">
+    <button id="btn-toggle">計測開始</button>
+    <button id="btn-calib">停車ゼロ点校正</button>
+    <button id="btn-sync">GPS速度に同期</button>
+  </div>
+
+  <!-- 簡易設定・デバッグ -->
+  <div class="settings">
+    <div class="setting-row">
+      <label for="axis-mode">進行方向の計算軸</label>
+      <select id="axis-mode">
+        <option value="tilt" selected>傾き自動補正（縦置き）</option>
+        <option value="y">Y軸のみ（画面上方向）</option>
+        <option value="z">Z軸のみ（画面手前方向）</option>
+        <option value="x">X軸のみ（画面右方向）</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <label for="invert-sign">加速でマイナスになる場合は反転</label>
+      <input type="checkbox" id="invert-sign" style="transform: scale(1.3);">
+    </div>
+    <div class="setting-row">
+      <label for="deadband">微小ノイズ除去（±0.15 m/s²）</label>
+      <input type="checkbox" id="deadband" checked style="transform: scale(1.3);">
+    </div>
+    <div class="debug" id="debug-raw">
+      生Accel [m/s²] X: 0.00 / Y: 0.00 / Z: 0.00
+    </div>
+  </div>
+
+  <script>
+    // DOM要素
+    const gpsSpeedEl = document.getElementById("gps-speed");
+    const gpsAccEl   = document.getElementById("gps-acc");
+    const gpsRawEl   = document.getElementById("gps-raw");
+    const gpsDtEl    = document.getElementById("gps-dt");
+
+    const accSpeedEl = document.getElementById("acc-speed");
+    const accHzEl    = document.getElementById("acc-hz");
+    const accFwdEl   = document.getElementById("acc-fwd");
+    const calibEl    = document.getElementById("calib-state");
+    const diffEl     = document.getElementById("speed-diff");
+    const statusEl   = document.getElementById("status-msg");
+    const debugEl    = document.getElementById("debug-raw");
+
+    const btnToggle  = document.getElementById("btn-toggle");
+    const btnCalib   = document.getElementById("btn-calib");
+    const btnSync    = document.getElementById("btn-sync");
+    const axisModeEl = document.getElementById("axis-mode");
+    const invertEl   = document.getElementById("invert-sign");
+    const deadbandEl = document.getElementById("deadband");
+
+    // 状態変数
+    let running = false;
+    let watchId = null;
+    let wakeLock = null;
+
+    let gpsSpeedMs = null;
+    let lastGpsTime = null;
+
+    let accSpeedMs = 0;       // 積分で求めた速度 [m/s]
+    let lastMotionTime = null;
+    let emaAccel = 0;         // ローパスフィルタ後の前後加速度 [m/s²]
+    const EMA_ALPHA = 0.25;   // 平滑化係数（小さいほど滑らか）
+    const DEADBAND = 0.15;    // 微小ノイズ無視しきい値 [m/s²]
+
+    // 校正用データ
+    let isCalibrating = false;
+    let calibSamples = [];
+    let calibGSamples = [];
+    let bias = { x: 0, y: 0, z: 0 };
+    // 初期の進行方向単位ベクトル（縦置き・画面上が前を想定）
+    let fwdVec = { x: 0, y: 1, z: 0 };
+
+    // 画面スリープ防止
+    async function requestWakeLock() {
+      if ("wakeLock" in navigator) {
+        try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+      }
+    }
+    function releaseWakeLock() {
+      if (wakeLock) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
+    }
+
+    // 停車ゼロ点・傾き校正（約1秒間静止して取得）
+    function startCalibration() {
+      if (!running) {
+        statusEl.textContent = "先に「計測開始」を押してください";
+        return;
+      }
+      isCalibrating = true;
+      calibSamples = [];
+      calibGSamples = [];
+      statusEl.textContent = "校正中... 1秒間バイクを動かさずに静止してください";
+
+      setTimeout(() => {
+        isCalibrating = false;
+        if (calibSamples.length > 5) {
+          // 1) 線形加速度のゼロ点バイアス平均
+          let sx = 0, sy = 0, sz = 0;
+          for (const s of calibSamples) { sx += s.x; sy += s.y; sz += s.z; }
+          bias = {
+            x: sx / calibSamples.length,
+            y: sy / calibSamples.length,
+            z: sz / calibSamples.length
+          };
+
+          // 2) 重力ベクトルから「水平な進行方向ベクトル」を算出
+          if (calibGSamples.length > 5) {
+            let gx = 0, gy = 0, gz = 0;
+            for (const g of calibGSamples) { gx += g.x; gy += g.y; gz += g.z; }
+            gx /= calibGSamples.length;
+            gy /= calibGSamples.length;
+            gz /= calibGSamples.length;
+            const gNorm = Math.hypot(gx, gy, gz);
+
+            if (gNorm > 1) {
+              // 単位重力ベクトル
+              const ugx = gx / gNorm, ugy = gy / gNorm, ugz = gz / gNorm;
+              // 縦置きマウント(平置き〜斜め〜垂直立て)で常に前方を向く基準ベクトル d = (0, 1, -1)
+              const dx = 0, dy = 1, dz = -1;
+              // 鉛直成分を取り除いて水平面に投影
+              const dot = dx * ugx + dy * ugy + dz * ugz;
+              let fx = dx - dot * ugx;
+              let fy = dy - dot * ugy;
+              let fz = dz - dot * ugz;
+              const fNorm = Math.hypot(fx, fy, fz);
+              if (fNorm > 0.1) {
+                fwdVec = { x: fx / fNorm, y: fy / fNorm, z: fz / fNorm };
+              }
+            }
+          }
+
+          accSpeedMs = 0;
+          emaAccel = 0;
+          calibEl.textContent = "校正: 完了";
+          statusEl.textContent = "校正完了（加速度速度を 0.0 km/h にリセット）";
+        } else {
+          statusEl.textContent = "センサー値が取得できず校正に失敗しました";
+        }
+      }, 1000);
+    }
+
+    // 加速度イベント処理
+    function onDeviceMotion(e) {
+      const now = performance.now();
+      const a = e.acceleration;
+      const ag = e.accelerationIncludingGravity;
+      if (!a || (a.x === null && a.y === null && a.z === null)) return;
+
+      const ax = a.x || 0;
+      const ay = a.y || 0;
+      const az = a.z || 0;
+
+      // 校正サンプル収集
+      if (isCalibrating) {
+        calibSamples.push({ x: ax, y: ay, z: az });
+        if (ag && ag.x !== null) {
+          calibGSamples.push({ x: ag.x || 0, y: ag.y || 0, z: ag.z || 0 });
+        }
+        return;
+      }
+
+      // バイアス除去
+      const cx = ax - bias.x;
+      const cy = ay - bias.y;
+      const cz = az - bias.z;
+
+      // 選択モードに応じた進行方向加速度 [m/s²]
+      let fwdAcc = 0;
+      const mode = axisModeEl.value;
+      if (mode === "tilt") {
+        fwdAcc = cx * fwdVec.x + cy * fwdVec.y + cz * fwdVec.z;
+      } else if (mode === "y") {
+        fwdAcc = cy;
+      } else if (mode === "z") {
+        fwdAcc = cz;
+      } else {
+        fwdAcc = cx;
+      }
+
+      if (invertEl.checked) fwdAcc = -fwdAcc;
+
+      // ローパスフィルタ（指数移動平均）
+      emaAccel = EMA_ALPHA * fwdAcc + (1 - EMA_ALPHA) * emaAccel;
+
+      // デッドバンド適用（停車中の微小ドリフト抑制）
+      const effAccel = (deadbandEl.checked && Math.abs(emaAccel) < DEADBAND) ? 0 : emaAccel;
+
+      // 時間刻み dt で積分して速度更新
+      if (lastMotionTime !== null) {
+        const dtMs = now - lastMotionTime;
+        const dt = dtMs / 1000;
+        if (dt > 0 && dt < 0.2) {
+          accSpeedMs += effAccel * dt;
+          if (accSpeedMs < 0) accSpeedMs = 0; // バイクの前進想定でマイナス張り付き防止
+        }
+        accHzEl.textContent = `周期: ${dtMs.toFixed(1)} ms`;
+      }
+      lastMotionTime = now;
+
+      // 表示更新
+      const accKmh = accSpeedMs * 3.6;
+      accSpeedEl.textContent = accKmh.toFixed(1);
+      accFwdEl.textContent = `前後G: ${effAccel.toFixed(2)} m/s²`;
+      debugEl.textContent = `生Accel [m/s²] X:${ax.toFixed(2)} / Y:${ay.toFixed(2)} / Z:${az.toFixed(2)}`;
+      updateDiff();
+    }
+
+    // GPSイベント処理
+    function onGpsSuccess(pos) {
+      const now = performance.now();
+      const s = pos.coords.speed; // m/s (取得不可時は null や -1)
+      const accuracy = pos.coords.accuracy;
+
+      gpsAccEl.textContent = `精度: ±${accuracy ? accuracy.toFixed(0) : "--"} m`;
+      if (lastGpsTime !== null) {
+        gpsDtEl.textContent = `更新: ${((now - lastGpsTime) / 1000).toFixed(1)} s`;
+      }
+      lastGpsTime = now;
+
+      if (s !== null && s >= 0) {
+        gpsSpeedMs = s;
+        gpsSpeedEl.textContent = (s * 3.6).toFixed(1);
+        gpsRawEl.textContent = `生値: ${s.toFixed(2)} m/s`;
+      } else {
+        gpsSpeedMs = 0;
+        gpsSpeedEl.textContent = "0.0";
+        gpsRawEl.textContent = "生値: 停車/未確定";
+      }
+      updateDiff();
+    }
+
+    function onGpsError(err) {
+      statusEl.textContent = `GPSエラー: ${err.message}`;
+    }
+
+    function updateDiff() {
+      if (gpsSpeedMs === null) {
+        diffEl.textContent = "--.- km/h";
+        return;
+      }
+      const diffKmh = (accSpeedMs - gpsSpeedMs) * 3.6;
+      const sign = diffKmh >= 0 ? "+" : "";
+      diffEl.textContent = `${sign}${diffKmh.toFixed(1)} km/h`;
+    }
+
+    // 計測開始・停止
+    async function toggleRun() {
+      if (running) {
+        running = false;
+        window.removeEventListener("devicemotion", onDeviceMotion);
+        if (watchId !== null) {
+          navigator.geolocation.clearWatch(watchId);
+          watchId = null;
+        }
+        releaseWakeLock();
+        btnToggle.textContent = "計測開始";
+        btnToggle.classList.remove("running");
+        statusEl.textContent = "停止しました";
+        return;
+      }
+
+      // iOS Safari 向け加速度センサー許可リクエスト（必ずクリック処理内で呼ぶ）
+      if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+        try {
+          const perm = await DeviceMotionEvent.requestPermission();
+          if (perm !== "granted") {
+            statusEl.textContent = "加速度センサーが許可されませんでした";
+            return;
+          }
+        } catch (err) {
+          statusEl.textContent = `センサー許可エラー: ${err.message}`;
+          return;
+        }
+      }
+
+      // 状態初期化して開始
+      running = true;
+      lastMotionTime = null;
+      lastGpsTime = null;
+      accSpeedMs = 0;
+      emaAccel = 0;
+
+      window.addEventListener("devicemotion", onDeviceMotion);
+
+      if ("geolocation" in navigator) {
+        watchId = navigator.geolocation.watchPosition(onGpsSuccess, onGpsError, {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 10000
+        });
+      } else {
+        statusEl.textContent = "このブラウザはGPS非対応です";
+      }
+
+      await requestWakeLock();
+      btnToggle.textContent = "計測停止";
+      btnToggle.classList.add("running");
+      statusEl.textContent = "計測中（停車状態で「停車ゼロ点校正」を押してください）";
+    }
+
+    btnToggle.addEventListener("click", toggleRun);
+    btnCalib.addEventListener("click", startCalibration);
+    btnSync.addEventListener("click", () => {
+      if (gpsSpeedMs !== null) {
+        accSpeedMs = gpsSpeedMs;
+        accSpeedEl.textContent = (accSpeedMs * 3.6).toFixed(1);
+        updateDiff();
+        statusEl.textContent = "加速度速度を現在のGPS速度に合わせました";
+      }
+    });
+  </script>
 </body>
 </html>
