@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>GPS & 加速度 速度計</title>
+  <title>3D加速度 精密速度計（事後解析型）</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -12,64 +12,59 @@
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
       background: #0f172a;
       color: #f8fafc;
-      padding: calc(12px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));
+      padding: calc(12px + env(safe-area-inset-top)) 14px calc(20px + env(safe-area-inset-bottom));
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
-    .grid {
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 10px;
-    }
     .card {
       background: #1e293b;
+      border: 1px solid #334155;
       border-radius: 14px;
       padding: 14px 16px;
-      border: 1px solid #334155;
     }
-    .label {
-      font-size: 13px;
-      color: #94a3b8;
+    .header-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      font-size: 12px;
+      color: #94a3b8;
     }
-    .speed-row {
+    .big-num {
       display: flex;
       align-items: baseline;
       justify-content: flex-end;
       gap: 6px;
       margin: 4px 0;
     }
-    .speed {
-      font-size: 56px;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
+    .big-num strong {
+      font-size: 52px;
       line-height: 1.05;
+      font-variant-numeric: tabular-nums;
+      color: #4ade80;
     }
-    .unit {
-      font-size: 18px;
-      color: #94a3b8;
-    }
-    #gps-speed { color: #38bdf8; }
-    #acc-speed { color: #4ade80; }
-    .sub {
+    .big-num span { font-size: 16px; color: #94a3b8; }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
       font-size: 12px;
-      color: #cbd5e1;
-      display: flex;
-      justify-content: space-between;
       font-variant-numeric: tabular-nums;
     }
-    .diff-bar {
-      background: #1e293b;
-      border-radius: 10px;
-      padding: 10px 14px;
-      display: flex;
-      justify-content: space-between;
-      font-size: 14px;
-      font-variant-numeric: tabular-nums;
-      border: 1px solid #334155;
+    .metric-box {
+      background: #0f172a;
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .metric-box .k { color: #94a3b8; font-size: 11px; }
+    .metric-box .v { font-size: 16px; font-weight: 700; margin-top: 2px; }
+    .status {
+      text-align: center;
+      font-size: 13px;
+      color: #fbbf24;
+      min-height: 18px;
+      line-height: 1.4;
     }
     .controls {
       display: grid;
@@ -84,415 +79,584 @@
       border-radius: 12px;
       cursor: pointer;
     }
-    #btn-toggle {
+    #btn-rec {
       grid-column: span 2;
       background: #38bdf8;
       color: #0f172a;
       font-size: 17px;
     }
-    #btn-toggle.running {
+    #btn-rec.recording {
       background: #ef4444;
       color: #fff;
     }
-    #btn-calib { background: #f59e0b; color: #0f172a; }
-    #btn-sync  { background: #334155; color: #f8fafc; }
-    .settings {
-      background: #1e293b;
-      border-radius: 12px;
-      padding: 12px 14px;
-      font-size: 13px;
+    #btn-csv {
+      background: #334155;
+      color: #f8fafc;
+      grid-column: span 2;
+    }
+    #btn-csv:disabled {
+      opacity: 0.45;
+    }
+    canvas {
+      width: 100%;
+      height: 190px;
+      display: block;
+      background: #0f172a;
+      border-radius: 10px;
+      margin-top: 8px;
+    }
+    .legend {
       display: flex;
-      flex-direction: column;
-      gap: 10px;
-      border: 1px solid #334155;
+      gap: 14px;
+      font-size: 11px;
+      color: #cbd5e1;
+      margin-top: 6px;
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 3px;
+      vertical-align: middle;
+      margin-right: 4px;
     }
     .setting-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+      font-size: 13px;
+      margin-top: 8px;
     }
-    select {
+    select, input[type="range"] {
       background: #0f172a;
       color: #f8fafc;
       border: 1px solid #475569;
       border-radius: 8px;
-      padding: 6px 10px;
+      padding: 6px 8px;
       font-size: 13px;
     }
     .debug {
       font-family: ui-monospace, SFMono-Regular, monospace;
       font-size: 11px;
       color: #94a3b8;
+      margin-top: 8px;
       line-height: 1.5;
-      word-break: break-all;
-    }
-    .status-msg {
-      text-align: center;
-      font-size: 12px;
-      color: #fbbf24;
-      min-height: 16px;
     }
   </style>
 </head>
 <body>
-  <div class="grid">
-    <!-- GPS速度計 -->
-    <div class="card">
-      <div class="label">
-        <span>GPS 速度</span>
-        <span id="gps-acc">精度: -- m</span>
-      </div>
-      <div class="speed-row">
-        <span class="speed" id="gps-speed">--.-</span>
-        <span class="unit">km/h</span>
-      </div>
-      <div class="sub">
-        <span id="gps-raw">生値: -- m/s</span>
-        <span id="gps-dt">更新: --</span>
-      </div>
+  <!-- メイン結果カード -->
+  <div class="card">
+    <div class="header-row">
+      <span id="main-label">解析結果：最高速度</span>
+      <span id="sample-info">待機中</span>
     </div>
-
-    <!-- 加速度センサー速度計 -->
-    <div class="card">
-      <div class="label">
-        <span>加速度 速度（積分）</span>
-        <span id="acc-hz">周期: -- ms</span>
+    <div class="big-num">
+      <strong id="main-speed">0.0</strong>
+      <span>km/h</span>
+    </div>
+    <div class="metrics">
+      <div class="metric-box">
+        <div class="k">移動距離（道のり）</div>
+        <div class="v" id="val-path">-- m</div>
       </div>
-      <div class="speed-row">
-        <span class="speed" id="acc-speed">0.0</span>
-        <span class="unit">km/h</span>
+      <div class="metric-box">
+        <div class="k">直線変位（始点→終点）</div>
+        <div class="v" id="val-disp">-- m</div>
       </div>
-      <div class="sub">
-        <span id="acc-fwd">前後G: 0.00 m/s²</span>
-        <span id="calib-state">校正: 未実施</span>
+      <div class="metric-box">
+        <div class="k">最大合成加速度</div>
+        <div class="v" id="val-maxg">-- m/s²</div>
+      </div>
+      <div class="metric-box">
+        <div class="k">補正前ドリフト（信頼度）</div>
+        <div class="v" id="val-drift">-- km/h</div>
       </div>
     </div>
   </div>
 
-  <!-- 差分表示 -->
-  <div class="diff-bar">
-    <span>速度差（加速度 − GPS）</span>
-    <strong id="speed-diff">--.- km/h</strong>
+  <div class="status" id="status-msg">
+    静止状態で「計測開始」→ 移動 → 静止して「終了＆解析」
   </div>
-
-  <div class="status-msg" id="status-msg">「計測開始」を押してセンサーを許可してください</div>
 
   <!-- 操作ボタン -->
   <div class="controls">
-    <button id="btn-toggle">計測開始</button>
-    <button id="btn-calib">停車ゼロ点校正</button>
-    <button id="btn-sync">GPS速度に同期</button>
+    <button id="btn-rec">計測開始（まず静止）</button>
+    <button id="btn-csv" disabled>生データ＋解析結果をCSV保存</button>
   </div>
 
-  <!-- 簡易設定・デバッグ -->
-  <div class="settings">
+  <!-- 速度推移グラフ -->
+  <div class="card">
+    <div class="header-row">
+      <span>速度推移グラフ（事後解析）</span>
+      <span id="duration-info">時間: -- s</span>
+    </div>
+    <canvas id="chart"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#4ade80;"></i>ZUPT補正後（実速度推定）</span>
+      <span><i class="dot" style="background:#f87171;"></i>補正前（ドリフト込み）</span>
+    </div>
+
+    <!-- 事後パラメータ調整（記録済みデータを即再計算） -->
     <div class="setting-row">
-      <label for="axis-mode">進行方向の計算軸</label>
-      <select id="axis-mode">
-        <option value="tilt" selected>傾き自動補正（縦置き）</option>
-        <option value="y">Y軸のみ（画面上方向）</option>
-        <option value="z">Z軸のみ（画面手前方向）</option>
-        <option value="x">X軸のみ（画面右方向）</option>
+      <label for="dim-mode">計算する空間</label>
+      <select id="dim-mode">
+        <option value="3d" selected>3D全方向（上下含む）</option>
+        <option value="2d">水平面のみ（東西・南北）</option>
       </select>
     </div>
     <div class="setting-row">
-      <label for="invert-sign">加速でマイナスになる場合は反転</label>
-      <input type="checkbox" id="invert-sign" style="transform: scale(1.3);">
+      <label for="smooth-range">ゼロ位相フィルタ強度: <span id="smooth-val">6</span></label>
+      <input type="range" id="smooth-range" min="0" max="20" step="1" value="6">
     </div>
     <div class="setting-row">
-      <label for="deadband">微小ノイズ除去（±0.15 m/s²）</label>
-      <input type="checkbox" id="deadband" checked style="transform: scale(1.3);">
+      <label for="zupt-mode">ドリフト補正（ZUPT）</label>
+      <select id="zupt-mode">
+        <option value="both" selected>始点・終点ゼロ拘束（推奨）</option>
+        <option value="init">始点バイアス除去のみ</option>
+        <option value="none">補正なし（生積分）</option>
+      </select>
     </div>
-    <div class="debug" id="debug-raw">
-      生Accel [m/s²] X: 0.00 / Y: 0.00 / Z: 0.00
-    </div>
+    <div class="debug" id="debug-info">姿勢角: 未取得</div>
   </div>
 
   <script>
-    // DOM要素
-    const gpsSpeedEl = document.getElementById("gps-speed");
-    const gpsAccEl   = document.getElementById("gps-acc");
-    const gpsRawEl   = document.getElementById("gps-raw");
-    const gpsDtEl    = document.getElementById("gps-dt");
+    const mainLabelEl = document.getElementById("main-label");
+    const mainSpeedEl = document.getElementById("main-speed");
+    const sampleInfoEl = document.getElementById("sample-info");
+    const valPathEl = document.getElementById("val-path");
+    const valDispEl = document.getElementById("val-disp");
+    const valMaxGEl = document.getElementById("val-maxg");
+    const valDriftEl = document.getElementById("val-drift");
+    const statusEl = document.getElementById("status-msg");
+    const durationEl = document.getElementById("duration-info");
+    const debugEl = document.getElementById("debug-info");
 
-    const accSpeedEl = document.getElementById("acc-speed");
-    const accHzEl    = document.getElementById("acc-hz");
-    const accFwdEl   = document.getElementById("acc-fwd");
-    const calibEl    = document.getElementById("calib-state");
-    const diffEl     = document.getElementById("speed-diff");
-    const statusEl   = document.getElementById("status-msg");
-    const debugEl    = document.getElementById("debug-raw");
+    const btnRec = document.getElementById("btn-rec");
+    const btnCsv = document.getElementById("btn-csv");
+    const dimModeEl = document.getElementById("dim-mode");
+    const smoothRangeEl = document.getElementById("smooth-range");
+    const smoothValEl = document.getElementById("smooth-val");
+    const zuptModeEl = document.getElementById("zupt-mode");
+    const canvas = document.getElementById("chart");
 
-    const btnToggle  = document.getElementById("btn-toggle");
-    const btnCalib   = document.getElementById("btn-calib");
-    const btnSync    = document.getElementById("btn-sync");
-    const axisModeEl = document.getElementById("axis-mode");
-    const invertEl   = document.getElementById("invert-sign");
-    const deadbandEl = document.getElementById("deadband");
-
-    // 状態変数
-    let running = false;
-    let watchId = null;
+    let recording = false;
     let wakeLock = null;
+    let startTime = 0;
 
-    let gpsSpeedMs = null;
-    let lastGpsTime = null;
+    // 最新の姿勢角（度）
+    let latestOri = { alpha: 0, beta: 0, gamma: 0, valid: false };
+    // 計測ログ（生データ）
+    let rawLog = [];
+    // 最新の解析結果（CSV出力・グラフ用）
+    let lastResult = null;
 
-    let accSpeedMs = 0;       // 積分で求めた速度 [m/s]
-    let lastMotionTime = null;
-    let emaAccel = 0;         // ローパスフィルタ後の前後加速度 [m/s²]
-    const EMA_ALPHA = 0.25;   // 平滑化係数（小さいほど滑らか）
-    const DEADBAND = 0.15;    // 微小ノイズ無視しきい値 [m/s²]
+    // リアルタイム参考表示用の簡易状態
+    let liveV = { e: 0, n: 0, u: 0 };
+    let lastT = null;
 
-    // 校正用データ
-    let isCalibrating = false;
-    let calibSamples = [];
-    let calibGSamples = [];
-    let bias = { x: 0, y: 0, z: 0 };
-    // 初期の進行方向単位ベクトル（縦置き・画面上が前を想定）
-    let fwdVec = { x: 0, y: 1, z: 0 };
-
-    // 画面スリープ防止
     async function requestWakeLock() {
       if ("wakeLock" in navigator) {
         try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
       }
     }
     function releaseWakeLock() {
-      if (wakeLock) {
-        wakeLock.release().catch(() => {});
-        wakeLock = null;
+      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    }
+
+    // W3C DeviceOrientation 仕様の固有Z-X'-Y''回転行列で 端末座標 -> 地球固定座標(東E, 北N, 上U) へ変換
+    function deviceToEarth(ax, ay, az, alphaDeg, betaDeg, gammaDeg) {
+      const d2r = Math.PI / 180;
+      const a = alphaDeg * d2r;
+      const b = betaDeg * d2r;
+      const g = gammaDeg * d2r;
+
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const cb = Math.cos(b), sb = Math.sin(b);
+      const cg = Math.cos(g), sg = Math.sin(g);
+
+      const r11 = ca * cg - sa * sb * sg;
+      const r12 = -sa * cb;
+      const r13 = ca * sg + sa * sb * cg;
+
+      const r21 = sa * cg + ca * sb * sg;
+      const r22 = ca * cb;
+      const r23 = sa * sg - ca * sb * cg;
+
+      const r31 = -cb * sg;
+      const r32 = sb;
+      const r33 = cb * cg;
+
+      return {
+        e: r11 * ax + r12 * ay + r13 * az,
+        n: r21 * ax + r22 * ay + r23 * az,
+        u: r31 * ax + r32 * ay + r33 * az
+      };
+    }
+
+    // ゼロ位相ローパスフィルタ（前向きEMA + 後ろ向きEMAで位相遅れゼロ）
+    function zeroPhaseFilter(arr, strength) {
+      if (strength <= 0 || arr.length < 5) return arr.slice();
+      // strength (1..20) を平滑化係数 alpha に変換
+      const alpha = 1 / (1 + strength * 0.8);
+      const n = arr.length;
+      const fwd = new Array(n);
+      fwd[0] = arr[0];
+      for (let i = 1; i < n; i++) {
+        fwd[i] = alpha * arr[i] + (1 - alpha) * fwd[i - 1];
+      }
+      const bwd = new Array(n);
+      bwd[n - 1] = fwd[n - 1];
+      for (let i = n - 2; i >= 0; i--) {
+        bwd[i] = alpha * fwd[i] + (1 - alpha) * bwd[i + 1];
+      }
+      return bwd;
+    }
+
+    function onOrientation(e) {
+      if (e.alpha !== null && e.beta !== null && e.gamma !== null) {
+        latestOri = { alpha: e.alpha, beta: e.beta, gamma: e.gamma, valid: true };
       }
     }
 
-    // 停車ゼロ点・傾き校正（約1秒間静止して取得）
-    function startCalibration() {
-      if (!running) {
-        statusEl.textContent = "先に「計測開始」を押してください";
-        return;
-      }
-      isCalibrating = true;
-      calibSamples = [];
-      calibGSamples = [];
-      statusEl.textContent = "校正中... 1秒間バイクを動かさずに静止してください";
-
-      setTimeout(() => {
-        isCalibrating = false;
-        if (calibSamples.length > 5) {
-          // 1) 線形加速度のゼロ点バイアス平均
-          let sx = 0, sy = 0, sz = 0;
-          for (const s of calibSamples) { sx += s.x; sy += s.y; sz += s.z; }
-          bias = {
-            x: sx / calibSamples.length,
-            y: sy / calibSamples.length,
-            z: sz / calibSamples.length
-          };
-
-          // 2) 重力ベクトルから「水平な進行方向ベクトル」を算出
-          if (calibGSamples.length > 5) {
-            let gx = 0, gy = 0, gz = 0;
-            for (const g of calibGSamples) { gx += g.x; gy += g.y; gz += g.z; }
-            gx /= calibGSamples.length;
-            gy /= calibGSamples.length;
-            gz /= calibGSamples.length;
-            const gNorm = Math.hypot(gx, gy, gz);
-
-            if (gNorm > 1) {
-              // 単位重力ベクトル
-              const ugx = gx / gNorm, ugy = gy / gNorm, ugz = gz / gNorm;
-              // 縦置きマウント(平置き〜斜め〜垂直立て)で常に前方を向く基準ベクトル d = (0, 1, -1)
-              const dx = 0, dy = 1, dz = -1;
-              // 鉛直成分を取り除いて水平面に投影
-              const dot = dx * ugx + dy * ugy + dz * ugz;
-              let fx = dx - dot * ugx;
-              let fy = dy - dot * ugy;
-              let fz = dz - dot * ugz;
-              const fNorm = Math.hypot(fx, fy, fz);
-              if (fNorm > 0.1) {
-                fwdVec = { x: fx / fNorm, y: fy / fNorm, z: fz / fNorm };
-              }
-            }
-          }
-
-          accSpeedMs = 0;
-          emaAccel = 0;
-          calibEl.textContent = "校正: 完了";
-          statusEl.textContent = "校正完了（加速度速度を 0.0 km/h にリセット）";
-        } else {
-          statusEl.textContent = "センサー値が取得できず校正に失敗しました";
-        }
-      }, 1000);
-    }
-
-    // 加速度イベント処理
-    function onDeviceMotion(e) {
-      const now = performance.now();
+    function onMotion(e) {
+      if (!recording) return;
       const a = e.acceleration;
-      const ag = e.accelerationIncludingGravity;
       if (!a || (a.x === null && a.y === null && a.z === null)) return;
 
+      const now = performance.now();
+      const t = (now - startTime) / 1000;
       const ax = a.x || 0;
       const ay = a.y || 0;
       const az = a.z || 0;
 
-      // 校正サンプル収集
-      if (isCalibrating) {
-        calibSamples.push({ x: ax, y: ay, z: az });
-        if (ag && ag.x !== null) {
-          calibGSamples.push({ x: ag.x || 0, y: ag.y || 0, z: ag.z || 0 });
-        }
-        return;
-      }
+      const ori = { ...latestOri };
+      rawLog.push({
+        t, ax, ay, az,
+        alpha: ori.alpha, beta: ori.beta, gamma: ori.gamma
+      });
 
-      // バイアス除去
-      const cx = ax - bias.x;
-      const cy = ay - bias.y;
-      const cz = az - bias.z;
-
-      // 選択モードに応じた進行方向加速度 [m/s²]
-      let fwdAcc = 0;
-      const mode = axisModeEl.value;
-      if (mode === "tilt") {
-        fwdAcc = cx * fwdVec.x + cy * fwdVec.y + cz * fwdVec.z;
-      } else if (mode === "y") {
-        fwdAcc = cy;
-      } else if (mode === "z") {
-        fwdAcc = cz;
-      } else {
-        fwdAcc = cx;
-      }
-
-      if (invertEl.checked) fwdAcc = -fwdAcc;
-
-      // ローパスフィルタ（指数移動平均）
-      emaAccel = EMA_ALPHA * fwdAcc + (1 - EMA_ALPHA) * emaAccel;
-
-      // デッドバンド適用（停車中の微小ドリフト抑制）
-      const effAccel = (deadbandEl.checked && Math.abs(emaAccel) < DEADBAND) ? 0 : emaAccel;
-
-      // 時間刻み dt で積分して速度更新
-      if (lastMotionTime !== null) {
-        const dtMs = now - lastMotionTime;
-        const dt = dtMs / 1000;
+      // 記録中の暫定リアルタイム表示（参考値）
+      if (lastT !== null) {
+        const dt = t - lastT;
         if (dt > 0 && dt < 0.2) {
-          accSpeedMs += effAccel * dt;
-          if (accSpeedMs < 0) accSpeedMs = 0; // バイクの前進想定でマイナス張り付き防止
+          const ae = deviceToEarth(ax, ay, az, ori.alpha, ori.beta, ori.gamma);
+          liveV.e += ae.e * dt;
+          liveV.n += ae.n * dt;
+          liveV.u += ae.u * dt;
+          const spd = Math.hypot(liveV.e, liveV.n, liveV.u) * 3.6;
+          mainSpeedEl.textContent = spd.toFixed(1);
         }
-        accHzEl.textContent = `周期: ${dtMs.toFixed(1)} ms`;
       }
-      lastMotionTime = now;
+      lastT = t;
 
-      // 表示更新
-      const accKmh = accSpeedMs * 3.6;
-      accSpeedEl.textContent = accKmh.toFixed(1);
-      accFwdEl.textContent = `前後G: ${effAccel.toFixed(2)} m/s²`;
-      debugEl.textContent = `生Accel [m/s²] X:${ax.toFixed(2)} / Y:${ay.toFixed(2)} / Z:${az.toFixed(2)}`;
-      updateDiff();
+      if (rawLog.length % 6 === 0) {
+        sampleInfoEl.textContent = `記録中: ${t.toFixed(1)}s (${rawLog.length}点)`;
+        debugEl.textContent = `姿勢角 α:${ori.alpha.toFixed(0)}° β:${ori.beta.toFixed(0)}° γ:${ori.gamma.toFixed(0)}° / 生A:${Math.hypot(ax,ay,az).toFixed(2)} m/s²`;
+      }
     }
 
-    // GPSイベント処理
-    function onGpsSuccess(pos) {
-      const now = performance.now();
-      const s = pos.coords.speed; // m/s (取得不可時は null や -1)
-      const accuracy = pos.coords.accuracy;
-
-      gpsAccEl.textContent = `精度: ±${accuracy ? accuracy.toFixed(0) : "--"} m`;
-      if (lastGpsTime !== null) {
-        gpsDtEl.textContent = `更新: ${((now - lastGpsTime) / 1000).toFixed(1)} s`;
-      }
-      lastGpsTime = now;
-
-      if (s !== null && s >= 0) {
-        gpsSpeedMs = s;
-        gpsSpeedEl.textContent = (s * 3.6).toFixed(1);
-        gpsRawEl.textContent = `生値: ${s.toFixed(2)} m/s`;
-      } else {
-        gpsSpeedMs = 0;
-        gpsSpeedEl.textContent = "0.0";
-        gpsRawEl.textContent = "生値: 停車/未確定";
-      }
-      updateDiff();
-    }
-
-    function onGpsError(err) {
-      statusEl.textContent = `GPSエラー: ${err.message}`;
-    }
-
-    function updateDiff() {
-      if (gpsSpeedMs === null) {
-        diffEl.textContent = "--.- km/h";
+    // 事後高精度解析（フィードバック・バッチ処理）
+    function analyzeData() {
+      const n = rawLog.length;
+      if (n < 20) {
+        statusEl.textContent = "サンプル数が少なすぎます（2秒以上計測してください）";
         return;
       }
-      const diffKmh = (accSpeedMs - gpsSpeedMs) * 3.6;
-      const sign = diffKmh >= 0 ? "+" : "";
-      diffEl.textContent = `${sign}${diffKmh.toFixed(1)} km/h`;
+
+      const dimMode = dimModeEl.value;       // "3d" or "2d"
+      const smooth = Number(smoothRangeEl.value);
+      const zuptMode = zuptModeEl.value;     // "both", "init", "none"
+
+      // 1) 全サンプルを地球固定座標系(E, N, U)に変換
+      const tArr = new Array(n);
+      const aE_raw = new Array(n);
+      const aN_raw = new Array(n);
+      const aU_raw = new Array(n);
+
+      for (let i = 0; i < n; i++) {
+        const r = rawLog[i];
+        tArr[i] = r.t;
+        const earth = deviceToEarth(r.ax, r.ay, r.az, r.alpha, r.beta, r.gamma);
+        aE_raw[i] = earth.e;
+        aN_raw[i] = earth.n;
+        aU_raw[i] = earth.u;
+      }
+
+      // 2) ゼロ位相ローパスフィルタ適用（位相遅れゼロで振動除去）
+      const aE = zeroPhaseFilter(aE_raw, smooth);
+      const aN = zeroPhaseFilter(aN_raw, smooth);
+      const aU = zeroPhaseFilter(aU_raw, smooth);
+
+      // 3) 始点静止区間（最初の0.4秒または先頭15サンプル）の初期バイアス算出
+      const initCount = Math.min(n - 1, Math.max(10, rawLog.findIndex(r => r.t >= 0.4)));
+      let bE0 = 0, bN0 = 0, bU0 = 0;
+      if (zuptMode === "init" || zuptMode === "both") {
+        for (let i = 0; i < initCount; i++) {
+          bE0 += aE[i]; bN0 += aN[i]; bU0 += aU[i];
+        }
+        bE0 /= initCount; bN0 /= initCount; bU0 /= initCount;
+      }
+
+      // 4) 一次積分（台形則）で補正前速度ベクトルを算出
+      const vE_raw = new Array(n).fill(0);
+      const vN_raw = new Array(n).fill(0);
+      const vU_raw = new Array(n).fill(0);
+      const spdRawKmh = new Array(n).fill(0);
+
+      for (let i = 1; i < n; i++) {
+        const dt = tArr[i] - tArr[i - 1];
+        if (dt <= 0 || dt > 0.25) {
+          vE_raw[i] = vE_raw[i - 1];
+          vN_raw[i] = vN_raw[i - 1];
+          vU_raw[i] = vU_raw[i - 1];
+          continue;
+        }
+        vE_raw[i] = vE_raw[i - 1] + 0.5 * ((aE[i - 1] - bE0) + (aE[i] - bE0)) * dt;
+        vN_raw[i] = vN_raw[i - 1] + 0.5 * ((aN[i - 1] - bN0) + (aN[i] - bN0)) * dt;
+        vU_raw[i] = vU_raw[i - 1] + 0.5 * ((aU[i - 1] - bU0) + (aU[i] - bU0)) * dt;
+        const vMag = (dimMode === "3d")
+          ? Math.hypot(vE_raw[i], vN_raw[i], vU_raw[i])
+          : Math.hypot(vE_raw[i], vN_raw[i]);
+        spdRawKmh[i] = vMag * 3.6;
+      }
+
+      // 5) ZUPT：終端の残留速度（本来0）から線形ドリフトを除去
+      const totalT = tArr[n - 1] - tArr[0];
+      // 終端直前（最後0.2秒）の平均残留速度を使うと振動によるブレを抑えられる
+      let endIdx = n - 1;
+      while (endIdx > 0 && (tArr[n - 1] - tArr[endIdx]) < 0.2) endIdx--;
+      const endCount = n - endIdx;
+      let endVE = 0, endVN = 0, endVU = 0;
+      for (let i = endIdx; i < n; i++) {
+        endVE += vE_raw[i]; endVN += vN_raw[i]; endVU += vU_raw[i];
+      }
+      endVE /= endCount; endVN /= endCount; endVU /= endCount;
+
+      const driftEndKmh = ((dimMode === "3d")
+        ? Math.hypot(endVE, endVN, endVU)
+        : Math.hypot(endVE, endVN)) * 3.6;
+
+      const vE = new Array(n).fill(0);
+      const vN = new Array(n).fill(0);
+      const vU = new Array(n).fill(0);
+      const spdKmh = new Array(n).fill(0);
+
+      let maxSpdKmh = 0;
+      let maxAccel = 0;
+      let pathDist = 0;
+      let posE = 0, posN = 0, posU = 0;
+
+      for (let i = 0; i < n; i++) {
+        const ratio = (totalT > 0) ? (tArr[i] - tArr[0]) / totalT : 0;
+        if (zuptMode === "both") {
+          vE[i] = vE_raw[i] - endVE * ratio;
+          vN[i] = vN_raw[i] - endVN * ratio;
+          vU[i] = vU_raw[i] - endVU * ratio;
+        } else {
+          vE[i] = vE_raw[i];
+          vN[i] = vN_raw[i];
+          vU[i] = vU_raw[i];
+        }
+
+        const vMag = (dimMode === "3d")
+          ? Math.hypot(vE[i], vN[i], vU[i])
+          : Math.hypot(vE[i], vN[i]);
+        spdKmh[i] = vMag * 3.6;
+        if (spdKmh[i] > maxSpdKmh) maxSpdKmh = spdKmh[i];
+
+        const aMag = (dimMode === "3d")
+          ? Math.hypot(aE[i] - bE0, aN[i] - bN0, aU[i] - bU0)
+          : Math.hypot(aE[i] - bE0, aN[i] - bN0);
+        if (aMag > maxAccel) maxAccel = aMag;
+
+        if (i > 0) {
+          const dt = tArr[i] - tArr[i - 1];
+          if (dt > 0 && dt < 0.25) {
+            const vPrev = spdKmh[i - 1] / 3.6;
+            pathDist += 0.5 * (vPrev + vMag) * dt;
+            posE += 0.5 * (vE[i - 1] + vE[i]) * dt;
+            posN += 0.5 * (vN[i - 1] + vN[i]) * dt;
+            posU += 0.5 * (vU[i - 1] + vU[i]) * dt;
+          }
+        }
+      }
+
+      const dispDist = (dimMode === "3d")
+        ? Math.hypot(posE, posN, posU)
+        : Math.hypot(posE, posN);
+
+      // UI反映
+      mainLabelEl.textContent = "解析結果：最高速度";
+      mainSpeedEl.textContent = maxSpdKmh.toFixed(1);
+      sampleInfoEl.textContent = `${n}点 (${(n / Math.max(totalT, 0.1)).toFixed(0)} Hz)`;
+      durationEl.textContent = `時間: ${totalT.toFixed(2)} s`;
+      valPathEl.textContent = `${pathDist.toFixed(2)} m`;
+      valDispEl.textContent = `${dispDist.toFixed(2)} m`;
+      valMaxGEl.textContent = `${maxAccel.toFixed(2)} m/s²`;
+      valDriftEl.textContent = `${driftEndKmh.toFixed(1)} km/h`;
+
+      statusEl.textContent = driftEndKmh > maxSpdKmh * 0.5 && maxSpdKmh > 1
+        ? "注意: ドリフト量が大きめです（計測時間が長いか、激しい振動・回転がありました）"
+        : "解析完了（下のスライダーでフィルタ強度を変えて再計算できます）";
+
+      lastResult = { tArr, aE, aN, aU, vE, vN, vU, spdKmh, spdRawKmh };
+      btnCsv.disabled = false;
+      drawChart(tArr, spdKmh, spdRawKmh);
     }
 
-    // 計測開始・停止
-    async function toggleRun() {
-      if (running) {
-        running = false;
-        window.removeEventListener("devicemotion", onDeviceMotion);
-        if (watchId !== null) {
-          navigator.geolocation.clearWatch(watchId);
-          watchId = null;
-        }
+    // 速度グラフ描画（高DPI対応）
+    function drawChart(tArr, spdCorr, spdRaw) {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+
+      const W = rect.width;
+      const H = rect.height;
+      const padL = 36, padR = 10, padT = 12, padB = 22;
+      const pw = W - padL - padR;
+      const ph = H - padT - padB;
+
+      ctx.clearRect(0, 0, W, H);
+
+      const maxT = Math.max(tArr[tArr.length - 1], 0.1);
+      let maxV = 5;
+      for (let i = 0; i < spdCorr.length; i++) {
+        if (spdCorr[i] > maxV) maxV = spdCorr[i];
+        if (spdRaw[i] > maxV) maxV = spdRaw[i];
+      }
+      maxV = Math.ceil(maxV / 5) * 5;
+
+      // グリッドと目盛
+      ctx.strokeStyle = "#334155";
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = "10px -apple-system, sans-serif";
+      ctx.lineWidth = 1;
+      for (let k = 0; k <= 4; k++) {
+        const y = padT + ph - (ph * k) / 4;
+        const val = (maxV * k) / 4;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+        ctx.fillText(val.toFixed(0), 4, y + 3);
+      }
+      ctx.fillText("0s", padL, H - 6);
+      ctx.fillText(`${maxT.toFixed(1)}s`, W - padR - 26, H - 6);
+
+      // 補正前（赤点線）
+      ctx.save();
+      ctx.strokeStyle = "rgba(248, 113, 113, 0.7)";
+      ctx.setLineDash([4, 3]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i < tArr.length; i++) {
+        const x = padL + (tArr[i] / maxT) * pw;
+        const y = padT + ph - (spdRaw[i] / maxV) * ph;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // 補正後（緑実線）
+      ctx.strokeStyle = "#4ade80";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i < tArr.length; i++) {
+        const x = padL + (tArr[i] / maxT) * pw;
+        const y = padT + ph - (spdCorr[i] / maxV) * ph;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // CSV出力
+    function downloadCsv() {
+      if (!lastResult || rawLog.length === 0) return;
+      const lines = ["t_s,ax_dev,ay_dev,az_dev,alpha,beta,gamma,aE,aN,aU,vE,vN,vU,speed_corr_kmh,speed_raw_kmh"];
+      for (let i = 0; i < rawLog.length; i++) {
+        const r = rawLog[i];
+        lines.push([
+          r.t.toFixed(4), r.ax.toFixed(4), r.ay.toFixed(4), r.az.toFixed(4),
+          r.alpha.toFixed(2), r.beta.toFixed(2), r.gamma.toFixed(2),
+          lastResult.aE[i].toFixed(4), lastResult.aN[i].toFixed(4), lastResult.aU[i].toFixed(4),
+          lastResult.vE[i].toFixed(4), lastResult.vN[i].toFixed(4), lastResult.vU[i].toFixed(4),
+          lastResult.spdKmh[i].toFixed(3), lastResult.spdRawKmh[i].toFixed(3)
+        ].join(","));
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      a.href = url;
+      a.download = `accel_speed_${ts}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    // 計測開始・終了切替
+    async function toggleRecord() {
+      if (recording) {
+        recording = false;
+        window.removeEventListener("devicemotion", onMotion);
+        window.removeEventListener("deviceorientation", onOrientation);
         releaseWakeLock();
-        btnToggle.textContent = "計測開始";
-        btnToggle.classList.remove("running");
-        statusEl.textContent = "停止しました";
+        btnRec.textContent = "計測開始（まず静止）";
+        btnRec.classList.remove("recording");
+        analyzeData();
         return;
       }
 
-      // iOS Safari 向け加速度センサー許可リクエスト（必ずクリック処理内で呼ぶ）
-      if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-        try {
-          const perm = await DeviceMotionEvent.requestPermission();
-          if (perm !== "granted") {
+      // iOS センサー許可（加速度＋姿勢角の両方をリクエスト）
+      try {
+        if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+          const pm = await DeviceMotionEvent.requestPermission();
+          if (pm !== "granted") {
             statusEl.textContent = "加速度センサーが許可されませんでした";
             return;
           }
-        } catch (err) {
-          statusEl.textContent = `センサー許可エラー: ${err.message}`;
-          return;
         }
+        if (typeof DeviceOrientationEvent !== "undefined" && typeof DeviceOrientationEvent.requestPermission === "function") {
+          const po = await DeviceOrientationEvent.requestPermission();
+          if (po !== "granted") {
+            statusEl.textContent = "姿勢センサーが許可されませんでした";
+            return;
+          }
+        }
+      } catch (err) {
+        statusEl.textContent = `センサー許可エラー: ${err.message}`;
+        return;
       }
 
-      // 状態初期化して開始
-      running = true;
-      lastMotionTime = null;
-      lastGpsTime = null;
-      accSpeedMs = 0;
-      emaAccel = 0;
+      // 初期化して計測開始
+      rawLog = [];
+      lastResult = null;
+      btnCsv.disabled = true;
+      liveV = { e: 0, n: 0, u: 0 };
+      lastT = null;
+      startTime = performance.now();
+      recording = true;
 
-      window.addEventListener("devicemotion", onDeviceMotion);
-
-      if ("geolocation" in navigator) {
-        watchId = navigator.geolocation.watchPosition(onGpsSuccess, onGpsError, {
-          enableHighAccuracy: true,
-          maximumAge: 0,
-          timeout: 10000
-        });
-      } else {
-        statusEl.textContent = "このブラウザはGPS非対応です";
-      }
-
+      window.addEventListener("deviceorientation", onOrientation);
+      window.addEventListener("devicemotion", onMotion);
       await requestWakeLock();
-      btnToggle.textContent = "計測停止";
-      btnToggle.classList.add("running");
-      statusEl.textContent = "計測中（停車状態で「停車ゼロ点校正」を押してください）";
+
+      mainLabelEl.textContent = "計測中（暫定スピード・終了後に精密解析）";
+      btnRec.textContent = "静止してから計測終了＆解析";
+      btnRec.classList.add("recording");
+      statusEl.textContent = "最初の0.5秒は静止 → 移動 → 最後も0.5秒静止してから終了";
     }
 
-    btnToggle.addEventListener("click", toggleRun);
-    btnCalib.addEventListener("click", startCalibration);
-    btnSync.addEventListener("click", () => {
-      if (gpsSpeedMs !== null) {
-        accSpeedMs = gpsSpeedMs;
-        accSpeedEl.textContent = (accSpeedMs * 3.6).toFixed(1);
-        updateDiff();
-        statusEl.textContent = "加速度速度を現在のGPS速度に合わせました";
-      }
+    btnRec.addEventListener("click", toggleRecord);
+    btnCsv.addEventListener("click", downloadCsv);
+    dimModeEl.addEventListener("change", () => { if (!recording && rawLog.length) analyzeData(); });
+    zuptModeEl.addEventListener("change", () => { if (!recording && rawLog.length) analyzeData(); });
+    smoothRangeEl.addEventListener("input", () => {
+      smoothValEl.textContent = smoothRangeEl.value;
+      if (!recording && rawLog.length) analyzeData();
     });
   </script>
 </body>
