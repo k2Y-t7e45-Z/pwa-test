@@ -233,3 +233,754 @@
       color: #94a3b8;
       font-weight: 600;
       list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    summary::-webkit-details-marker { display: none; }
+    .panel-body {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-top: 1px solid #1e293b;
+      padding-top: 10px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    select, input[type="range"] {
+      background: #020617;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    .mini-btn {
+      padding: 8px 10px;
+      font-size: 12px;
+      background: #334155;
+      color: #f8fafc;
+      border-radius: 8px;
+      width: 100%;
+    }
+    .debug {
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 10.5px;
+      color: #94a3b8;
+      line-height: 1.45;
+      word-break: break-all;
+    }
+
+    @media (orientation: landscape) and (max-height: 480px) {
+      body { gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+      .speed-value { font-size: min(26vw, 42svh); }
+      .g-wrap { margin-top: 6px; }
+      .sub-box { padding: 5px 10px; }
+      .sub-box .v { font-size: 16px; }
+      button { padding: 10px; font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ステータスバー -->
+  <div class="status-card" id="status-card">
+    <div class="status-top">
+      <div class="badge">
+        <span class="dot"></span>
+        <span id="status-text">待機中</span>
+      </div>
+      <div class="pills">
+        <span class="pill" id="fusion-pill">IMU: 待機</span>
+        <span class="pill" id="acc-text">精度: -- m</span>
+      </div>
+    </div>
+    <div class="status-sub">
+      <span id="detail-text">「計測開始」を押してください</span>
+      <span id="age-text">GPS: --</span>
+    </div>
+  </div>
+
+  <!-- 超特大メイン速度表示 -->
+  <div class="speed-area">
+    <div class="speed-value stale" id="speed-val">--</div>
+    <div class="speed-unit-row">
+      <span class="speed-unit">km/h</span>
+      <span class="gps-raw-badge" id="gps-raw-val">GPS生値: --</span>
+    </div>
+
+    <!-- リアルタイム前後Gバー（60Hz応答確認用） -->
+    <div class="g-wrap">
+      <div class="g-labels">
+        <span>減速</span>
+        <span id="g-text">前後G: 学習待ち</span>
+        <span>加速</span>
+      </div>
+      <div class="g-track">
+        <div class="g-center"></div>
+        <div class="g-fill" id="g-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- サブ情報 -->
+  <div class="sub-grid">
+    <div class="sub-box">
+      <span class="k">最高速度 (MAX)</span>
+      <span class="v" id="max-val">0 km/h</span>
+    </div>
+    <div class="sub-box">
+      <span class="k">進行軸の自動学習</span>
+      <span class="v" id="axis-val">0%</span>
+    </div>
+  </div>
+
+  <!-- メイン操作ボタン -->
+  <div class="controls">
+    <button id="btn-toggle">計測開始</button>
+    <button id="btn-reset">MAXリセット</button>
+  </div>
+
+  <!-- 詳細設定（折りたたみ） -->
+  <details>
+    <summary>
+      <span>詳細設定・センサー情報</span>
+      <span>▼</span>
+    </summary>
+    <div class="panel-body">
+      <div class="row">
+        <label for="disp-mode">速度の表示形式</label>
+        <select id="disp-mode">
+          <option value="int" selected>整数表示（Google Maps風）</option>
+          <option value="dec">小数1桁（0.1 km/h刻み）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="lag-range">GPS遅延補正: <span id="lag-val">0.55</span> s</label>
+        <input type="range" id="lag-range" min="0" max="1.0" step="0.05" value="0.55">
+      </div>
+      <button class="mini-btn" id="btn-relearn">進行方向の学習をリセット（固定角度を変えた時）</button>
+      <div class="debug" id="debug-text">
+        IMU: 未取得 / Bias: 0.00 m/s² / Gyro: 0°/s
+      </div>
+    </div>
+  </details>
+
+  <script>
+    // DOM参照
+    const statusCard  = document.getElementById("status-card");
+    const statusText  = document.getElementById("status-text");
+    const fusionPill  = document.getElementById("fusion-pill");
+    const accText     = document.getElementById("acc-text");
+    const detailText  = document.getElementById("detail-text");
+    const ageText     = document.getElementById("age-text");
+
+    const speedVal    = document.getElementById("speed-val");
+    const gpsRawVal   = document.getElementById("gps-raw-val");
+    const gText       = document.getElementById("g-text");
+    const gFill       = document.getElementById("g-fill");
+    const maxVal      = document.getElementById("max-val");
+    const axisVal     = document.getElementById("axis-val");
+
+    const btnToggle   = document.getElementById("btn-toggle");
+    const btnReset    = document.getElementById("btn-reset");
+    const btnRelearn  = document.getElementById("btn-relearn");
+    const dispModeEl  = document.getElementById("disp-mode");
+    const lagRangeEl  = document.getElementById("lag-range");
+    const lagValEl    = document.getElementById("lag-val");
+    const debugText   = document.getElementById("debug-text");
+
+    // 動作状態
+    let running = false;
+    let sensorGranted = false;
+    let imuAvailable = false;
+    let watchId = null;
+    let monitorTimer = null;
+    let rafId = null;
+    let wakeLock = null;
+
+    // 1Dカルマンフィルタ状態: v [m/s], b [m/s²](前後加速度バイアス・勾配含む)
+    let kf = { v: 0, b: 0, p00: 4.0, p01: 0.0, p11: 0.5 };
+
+    // 重力ベクトル & 進行方向ベクトル（自動学習）
+    let gVec = { x: 0, y: 0, z: -9.81, valid: false };
+    let axisAccum = { x: 0, y: 0, z: 0 };
+    let fwdVec = { x: 0, y: 1, z: 0 };
+    let axisConfidence = 0; // 0.0 〜 1.0
+
+    // IMU平滑化・履歴リングバッファ（遅延補正＋軸学習用）
+    let lastImuTime = null;
+    let imuHz = 0;
+    let emaFwdAcc = 0;
+    let emaAhMag = 0;
+    let emaGyroDeg = 0;
+    let stillTimeSec = 0;
+    const imuHistory = []; // { t, ahx, ahy, ahz, gyroDeg, yawRad, vEst }
+
+    // GPS状態
+    let hasGpsFix = false;
+    let lastGpsTime = null;
+    let lastGpsSpeedMs = null;
+    let prevGpsForLearn = null; // { t, v }
+    let lastAccuracy = null;
+
+    // 表示用状態
+    let displaySpeedKmh = 0;
+    let shownIntKmh = 0;
+    let maxSpeedKmh = 0;
+
+    function clamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
+
+    function setStatus(state, title, detail) {
+      statusCard.className = "status-card" + (state ? " " + state : "");
+      statusText.textContent = title;
+      if (detail !== undefined) detailText.textContent = detail;
+    }
+
+    function updateFusionBadge() {
+      if (!running) {
+        fusionPill.className = "pill";
+        fusionPill.textContent = "IMU: 待機";
+        return;
+      }
+      if (!imuAvailable) {
+        fusionPill.className = "pill";
+        fusionPill.textContent = "GPS単独";
+      } else if (axisConfidence >= 0.25) {
+        fusionPill.className = "pill fusion";
+        fusionPill.textContent = `FUSION ${imuHz > 0 ? Math.round(imuHz) : 60}Hz`;
+      } else {
+        fusionPill.className = "pill learn";
+        fusionPill.textContent = "軸: 自動学習中";
+      }
+    }
+
+    function resetAxisLearning() {
+      axisAccum = { x: 0, y: 0, z: 0 };
+      axisConfidence = 0;
+      kf.b = 0;
+      axisVal.textContent = "0%";
+      gText.textContent = "前後G: 直線加減速で自動学習";
+      gFill.style.width = "0%";
+      updateFusionBadge();
+    }
+
+    async function requestWakeLock() {
+      if ("wakeLock" in navigator) {
+        try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+      }
+    }
+    function releaseWakeLock() {
+      if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (running && document.visibilityState === "visible") requestWakeLock();
+    });
+
+    // =========================================================
+    // 1. 60Hz IMU処理（加速度・重力分離・ジャイロ・カルマン予測）
+    // =========================================================
+    function onDeviceMotion(e) {
+      if (!running) return;
+      const a = e.acceleration;
+      const ag = e.accelerationIncludingGravity;
+      if (!a || (a.x === null && a.y === null && a.z === null)) return;
+
+      const now = performance.now() / 1000;
+      imuAvailable = true;
+
+      const ax = a.x || 0;
+      const ay = a.y || 0;
+      const az = a.z || 0;
+
+      // 重力ベクトルを抽出（CoreMotionの重力分離出力を利用）
+      if (ag && ag.x !== null) {
+        const gx = (ag.x || 0) - ax;
+        const gy = (ag.y || 0) - ay;
+        const gz = (ag.z || 0) - az;
+        const gn = Math.hypot(gx, gy, gz);
+        if (gn > 4 && gn < 16) {
+          if (!gVec.valid) {
+            gVec = { x: gx, y: gy, z: gz, valid: true };
+          } else {
+            const alphaG = 0.15;
+            gVec.x += alphaG * (gx - gVec.x);
+            gVec.y += alphaG * (gy - gVec.y);
+            gVec.z += alphaG * (gz - gVec.z);
+          }
+        }
+      }
+
+      const gNorm = Math.hypot(gVec.x, gVec.y, gVec.z) || 9.81;
+      const ux = gVec.x / gNorm;
+      const uy = gVec.y / gNorm;
+      const uz = gVec.z / gNorm;
+
+      // 加速度を水平面へ投影（上下バンプや振動の垂直成分を除去）
+      const dotU = ax * ux + ay * uy + az * uz;
+      const ahx = ax - dotU * ux;
+      const ahy = ay - dotU * uy;
+      const ahz = az - dotU * uz;
+      const ahMag = Math.hypot(ahx, ahy, ahz);
+
+      // 3軸ジャイロ（deg/s -> rad/s、W3C仕様: beta=X, gamma=Y, alpha=Z）
+      const rr = e.rotationRate || {};
+      const rBeta = rr.beta || 0;
+      const rGamma = rr.gamma || 0;
+      const rAlpha = rr.alpha || 0;
+      const gyroDeg = Math.hypot(rAlpha, rBeta, rGamma);
+      const d2r = Math.PI / 180;
+      const yawRad = (rBeta * ux + rGamma * uy + rAlpha * uz) * d2r;
+
+      emaAhMag = 0.2 * ahMag + 0.8 * emaAhMag;
+      emaGyroDeg = 0.25 * gyroDeg + 0.75 * emaGyroDeg;
+
+      // 進行方向ベクトルを現在の水平面に再直交化
+      if (axisConfidence > 0) {
+        const dotF = axisAccum.x * ux + axisAccum.y * uy + axisAccum.z * uz;
+        const fx = axisAccum.x - dotF * ux;
+        const fy = axisAccum.y - dotF * uy;
+        const fz = axisAccum.z - dotF * uz;
+        const fn = Math.hypot(fx, fy, fz);
+        if (fn > 0.05) {
+          fwdVec = { x: fx / fn, y: fy / fn, z: fz / fn };
+        }
+      }
+
+      if (lastImuTime !== null) {
+        const dt = now - lastImuTime;
+        if (dt > 0.002 && dt < 0.25) {
+          imuHz = 0.1 * (1 / dt) + 0.9 * (imuHz || 60);
+
+          // 静止判定カウンタ（信号待ちZUPT用）
+          if (emaAhMag < 0.30 && emaGyroDeg < 7.0) {
+            stillTimeSec = Math.min(5, stillTimeSec + dt);
+          } else {
+            stillTimeSec = 0;
+          }
+
+          if (axisConfidence >= 0.25) {
+            // 前後加速度 [m/s²] を抽出し、エンジン高周波振動だけ軽く抑制
+            const rawFwd = ahx * fwdVec.x + ahy * fwdVec.y + ahz * fwdVec.z;
+            emaFwdAcc = 0.35 * rawFwd + 0.65 * emaFwdAcc;
+
+            // 旋回中・激しい揺れ中はプロセスノイズを上げてGPS側を信頼させる
+            const turnPenalty = 1 + Math.pow(emaGyroDeg / 20, 2);
+            const qv = 0.30 * turnPenalty;
+            const qb = 0.04;
+
+            // 旋回が急なときは加速度の過剰積分を抑える
+            const accelScale = clamp(1 / (1 + Math.pow(emaGyroDeg / 45, 2)), 0.25, 1.0);
+            const aEff = (emaFwdAcc - kf.b) * accelScale;
+
+            // カルマン予測ステップ
+            kf.v = clamp(kf.v + aEff * dt, 0, 120);
+
+            const p00 = kf.p00 - 2 * dt * kf.p01 + dt * dt * kf.p11 + qv * dt;
+            const p01 = kf.p01 - dt * kf.p11;
+            const p11 = kf.p11 + qb * dt;
+            kf.p00 = p00;
+            kf.p01 = p01;
+            kf.p11 = p11;
+
+            // 信号待ちZUPT：静止が続き、GPSも低速/停車側なら即座に0へ収束
+            if (stillTimeSec > 0.35 && (lastGpsSpeedMs === null || lastGpsSpeedMs < 1.2)) {
+              const rZupt = 0.08;
+              const y = 0 - kf.v;
+              const S = kf.p00 + rZupt;
+              const K0 = kf.p00 / S;
+              const K1 = kf.p01 / S;
+              kf.v = Math.max(0, kf.v + K0 * y);
+              kf.b = clamp(kf.b + K1 * y, -2.5, 2.5);
+              kf.p00 = (1 - K0) * kf.p00;
+              kf.p01 = (1 - K0) * kf.p01;
+              kf.p11 = Math.max(0.001, kf.p11 - K1 * kf.p01);
+              if (kf.v < 0.2) kf.v = 0;
+            }
+          }
+        }
+      }
+      lastImuTime = now;
+
+      // 遅延補正＆軸学習用リングバッファへ保存（直近3秒分）
+      imuHistory.push({
+        t: now, ahx, ahy, ahz,
+        gyroDeg, yawRad,
+        vEst: kf.v
+      });
+      while (imuHistory.length > 0 && (now - imuHistory[0].t) > 3.2) {
+        imuHistory.shift();
+      }
+    }
+
+    // 指定時刻に最も近い過去の予測速度を取得（GPS遅延補正用）
+    function lookupHistorySpeed(targetT) {
+      if (imuHistory.length === 0) return kf.v;
+      let best = imuHistory[imuHistory.length - 1];
+      let minDiff = Math.abs(best.t - targetT);
+      for (let i = imuHistory.length - 2; i >= 0; i--) {
+        const diff = Math.abs(imuHistory[i].t - targetT);
+        if (diff < minDiff) {
+          minDiff = diff;
+          best = imuHistory[i];
+        } else {
+          break;
+        }
+      }
+      return best.vEst;
+    }
+
+    // =========================================================
+    // 2. 進行方向ベクトルの自動学習（直線加減速時にGPSと照合）
+    // =========================================================
+    function tryLearnForwardAxis(tNow, vGps, dtGps, dvGps, lagSec) {
+      if (!imuAvailable || imuHistory.length < 15) return;
+      const aGps = dvGps / dtGps;
+      if (Math.abs(aGps) < 0.55) return; // 微小変化は無視
+
+      const tEnd = tNow - lagSec;
+      const tStart = tEnd - dtGps;
+      let cnt = 0, sx = 0, sy = 0, sz = 0, sGyro = 0, sYaw = 0;
+
+      for (let i = 0; i < imuHistory.length; i++) {
+        const s = imuHistory[i];
+        if (s.t >= tStart && s.t <= tEnd) {
+          sx += s.ahx; sy += s.ahy; sz += s.ahz;
+          sGyro += s.gyroDeg;
+          sYaw += Math.abs(s.yawRad);
+          cnt++;
+        }
+      }
+      if (cnt < 8) return;
+
+      const meanGyro = sGyro / cnt;
+      const meanYawRad = sYaw / cnt;
+      const centripetalG = vGps * meanYawRad;
+
+      // 旋回中・手ブレ中は学習しない
+      if (meanGyro > 20 || centripetalG > 0.7) return;
+
+      const mx = sx / cnt, my = sy / cnt, mz = sz / cnt;
+      const mag = Math.hypot(mx, my, mz);
+      if (mag < 0.30 || mag > Math.max(4.5, Math.abs(aGps) * 3.0)) return;
+
+      const sign = aGps >= 0 ? 1 : -1;
+      const w = Math.min(2.5, Math.abs(aGps));
+
+      // 長時間走行でも追従できるよう上限を保ちつつ蓄積
+      const curNorm = Math.hypot(axisAccum.x, axisAccum.y, axisAccum.z);
+      if (curNorm > 8.0) {
+        const s = 7.0 / curNorm;
+        axisAccum.x *= s; axisAccum.y *= s; axisAccum.z *= s;
+      }
+
+      axisAccum.x += w * sign * (mx / mag);
+      axisAccum.y += w * sign * (my / mag);
+      axisAccum.z += w * sign * (mz / mag);
+
+      const newNorm = Math.hypot(axisAccum.x, axisAccum.y, axisAccum.z);
+      axisConfidence = clamp(newNorm / 2.5, 0, 1);
+      axisVal.textContent = `${Math.round(axisConfidence * 100)}%`;
+      updateFusionBadge();
+    }
+
+    // =========================================================
+    // 3. 1Hz GPS受信処理（カルマン更新ステップ）
+    // =========================================================
+    function onGpsSuccess(pos) {
+      if (!running) return;
+      const now = performance.now() / 1000;
+      const { speed, accuracy } = pos.coords;
+      lastGpsTime = now;
+      lastAccuracy = accuracy;
+
+      accText.textContent = `精度: ±${accuracy != null ? accuracy.toFixed(0) : "--"} m`;
+      ageText.textContent = "GPS: 0.0秒前";
+
+      if (accuracy != null && accuracy <= 15) {
+        setStatus("ok", "GPS 取得OK（良好）", imuAvailable ? "GPS＋60Hzセンサーで補正中" : "GPS単独で測位中");
+      } else if (accuracy != null && accuracy <= 35) {
+        setStatus("warn", "GPS 精度やや低", "建物等の影響あり（IMUで補完中）");
+      } else {
+        setStatus("warn", "GPS 精度低下", "空の開けた場所へ移動してください");
+      }
+
+      const validSpeed = (speed !== null && speed >= 0) ? speed : null;
+      const gpsKmhText = validSpeed !== null ? (validSpeed * 3.6).toFixed(1) : "0.0";
+      gpsRawVal.textContent = `GPS生値: ${gpsKmhText}`;
+
+      const lagSec = Number(lagRangeEl.value);
+
+      // 軸学習（精度が良好なときのみ）
+      if (accuracy != null && accuracy <= 25) {
+        const curVForLearn = validSpeed !== null ? validSpeed : (stillTimeSec > 0.3 ? 0 : null);
+        if (curVForLearn !== null) {
+          if (prevGpsForLearn !== null) {
+            const dtGps = now - prevGpsForLearn.t;
+            if (dtGps >= 0.5 && dtGps <= 2.5) {
+              tryLearnForwardAxis(now, curVForLearn, dtGps, curVForLearn - prevGpsForLearn.v, lagSec);
+            }
+          }
+          prevGpsForLearn = { t: now, v: curVForLearn };
+        }
+      }
+
+      lastGpsSpeedMs = validSpeed;
+
+      // カルマンフィルタ観測更新
+      let z = validSpeed;
+      if (z === null) {
+        // 停車時にiOSがspeed=nullを返すケースの処理
+        if (stillTimeSec > 0.3 || kf.v < 1.8) {
+          z = 0;
+        } else {
+          return; // 走行中の瞬間的なnullでは急ブレーキ誤認させない
+        }
+      }
+
+      if (!hasGpsFix) {
+        hasGpsFix = true;
+        kf.v = z;
+        displaySpeedKmh = z * 3.6;
+        speedVal.classList.remove("stale");
+        return;
+      }
+
+      // 精度に応じた観測ノイズ分散 R
+      const accFactor = accuracy != null ? Math.max(1, accuracy / 10) : 2.0;
+      const R = 0.12 * accFactor * accFactor;
+
+      const useFusion = imuAvailable && axisConfidence >= 0.25;
+      if (useFusion) {
+        // 遅延補正イノベーション：lagSec前の予測速度と今回のGPS速度を比較
+        const vPast = lookupHistorySpeed(now - lagSec);
+        const y = z - vPast;
+        const S = kf.p00 + R;
+        const K0 = kf.p00 / S;
+        const K1 = kf.p01 / S;
+
+        const dvCorr = K0 * y;
+        kf.v = clamp(kf.v + dvCorr, 0, 120);
+        kf.b = clamp(kf.b + K1 * y, -2.5, 2.5);
+        kf.p00 = (1 - K0) * kf.p00;
+        kf.p01 = (1 - K0) * kf.p01;
+        kf.p11 = Math.max(0.001, kf.p11 - K1 * kf.p01);
+
+        // 履歴バッファも同量シフトして二重補正を防止
+        for (let i = imuHistory.length - 1; i >= 0; i--) {
+          if (imuHistory[i].t < now - lagSec) break;
+          imuHistory[i].vEst = clamp(imuHistory[i].vEst + dvCorr, 0, 120);
+        }
+      } else {
+        // 軸学習前またはIMU未使用時はGPSへ素直に追従
+        kf.v = z;
+      }
+      speedVal.classList.remove("stale");
+    }
+
+    function onGpsError(err) {
+      if (err.code === 1) {
+        setStatus("err", "GPS 許可エラー", "iPhoneの設定で位置情報を許可してください");
+        speedVal.classList.add("stale");
+        stopAll(false);
+      } else if (err.code === 2) {
+        setStatus("err", "GPS 取得不可", "衛星信号を受信できません");
+        speedVal.classList.add("stale");
+      } else if (err.code === 3) {
+        setStatus("warn", "GPS タイムアウト", "再取得しています...");
+      }
+    }
+
+    // GPS途絶監視
+    function checkFreshness() {
+      if (!running) return;
+      if (lastGpsTime === null) {
+        ageText.textContent = "GPS: 測位待ち";
+        return;
+      }
+      const age = (performance.now() / 1000) - lastGpsTime;
+      ageText.textContent = `GPS: ${age.toFixed(1)}秒前`;
+      if (age >= 6) {
+        setStatus("err", "GPS 信号途絶", "6秒以上GPS更新がありません");
+        speedVal.classList.add("stale");
+      } else if (age >= 3) {
+        setStatus("warn", "GPS 更新遅延", "受信間隔が空いています（IMU予測中）");
+      }
+    }
+
+    // =========================================================
+    // 4. 60fps スムーズ表示ループ
+    // =========================================================
+    function renderLoop() {
+      if (!running) return;
+
+      if (hasGpsFix) {
+        const targetKmh = kf.v * 3.6;
+        // 視覚的な滑らかさ（IMU融合時は高速追従、GPS単独時は補間強め）
+        const useFusion = imuAvailable && axisConfidence >= 0.25;
+        const smooth = useFusion ? 0.42 : 0.16;
+        displaySpeedKmh += (targetKmh - displaySpeedKmh) * smooth;
+        if (targetKmh < 0.5 && displaySpeedKmh < 0.6) displaySpeedKmh = 0;
+
+        speedVal.classList.toggle("fused", useFusion);
+
+        if (dispModeEl.value === "int") {
+          // 整数境界のチラつき防止ヒステリシス（±0.15 km/h）
+          if (Math.abs(displaySpeedKmh - shownIntKmh) >= 0.65 || displaySpeedKmh === 0) {
+            shownIntKmh = Math.round(displaySpeedKmh);
+          }
+          speedVal.textContent = String(shownIntKmh);
+        } else {
+          speedVal.textContent = displaySpeedKmh.toFixed(1);
+        }
+
+        // MAX更新（GPS精度が極端に悪い時を除く）
+        if ((lastAccuracy === null || lastAccuracy <= 30) && displaySpeedKmh > maxSpeedKmh) {
+          maxSpeedKmh = displaySpeedKmh;
+          maxVal.textContent = dispModeEl.value === "int"
+            ? `${Math.round(maxSpeedKmh)} km/h`
+            : `${maxSpeedKmh.toFixed(1)} km/h`;
+        }
+      }
+
+      // 前後Gバー更新
+      if (imuAvailable && axisConfidence >= 0.25) {
+        const gVal = (emaFwdAcc - kf.b) / 9.81;
+        const sign = gVal >= 0 ? "+" : "";
+        gText.textContent = `前後G: ${sign}${gVal.toFixed(2)} G`;
+        const pct = clamp(Math.abs(gVal) / 0.8 * 50, 0, 50); // ±0.8Gでフルスケール
+        if (gVal >= 0) {
+          gFill.style.left = "50%";
+          gFill.style.width = `${pct}%`;
+          gFill.style.backgroundColor = "#4ade80";
+        } else {
+          gFill.style.left = `${50 - pct}%`;
+          gFill.style.width = `${pct}%`;
+          gFill.style.backgroundColor = "#f97316";
+        }
+      }
+
+      debugText.textContent =
+        `IMU:${imuAvailable ? Math.round(imuHz) + "Hz" : "OFF"} | ` +
+        `Bias:${kf.b.toFixed(2)} m/s² | Gyro:${emaGyroDeg.toFixed(0)}°/s | ` +
+        `Fwd:(${fwdVec.x.toFixed(2)},${fwdVec.y.toFixed(2)},${fwdVec.z.toFixed(2)})`;
+
+      rafId = requestAnimationFrame(renderLoop);
+    }
+
+    // =========================================================
+    // 5. 開始・停止制御
+    // =========================================================
+    async function startAll() {
+      // iOS 動作と方向の許可（クリック直後に1回だけリクエスト）
+      if (!sensorGranted && typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
+        try {
+          const perm = await DeviceMotionEvent.requestPermission();
+          if (perm === "granted") {
+            sensorGranted = true;
+          }
+        } catch {
+          // 許可されなくてもGPS単独で続行
+        }
+      } else {
+        sensorGranted = true;
+      }
+
+      if (!("geolocation" in navigator)) {
+        setStatus("err", "GPS 非対応", "位置情報APIに対応していません");
+        return;
+      }
+
+      running = true;
+      hasGpsFix = false;
+      imuAvailable = false;
+      lastImuTime = null;
+      lastGpsTime = null;
+      lastGpsSpeedMs = null;
+      prevGpsForLearn = null;
+      imuHistory.length = 0;
+      kf = { v: 0, b: 0, p00: 4.0, p01: 0.0, p11: 0.5 };
+      displaySpeedKmh = 0;
+      shownIntKmh = 0;
+      stillTimeSec = 0;
+
+      speedVal.textContent = "--";
+      speedVal.classList.add("stale");
+      speedVal.classList.remove("fused");
+      gpsRawVal.textContent = "GPS生値: --";
+      accText.textContent = "精度: -- m";
+      ageText.textContent = "GPS: 測位待ち";
+
+      setStatus("warn", "GPS 測位中...", "衛星を探しています（屋外で数秒）");
+      updateFusionBadge();
+
+      window.addEventListener("devicemotion", onDeviceMotion);
+      watchId = navigator.geolocation.watchPosition(onGpsSuccess, onGpsError, {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 10000
+      });
+      monitorTimer = setInterval(checkFreshness, 500);
+      requestWakeLock();
+
+      btnToggle.textContent = "計測停止";
+      btnToggle.classList.add("running");
+      rafId = requestAnimationFrame(renderLoop);
+    }
+
+    function stopAll(resetText = true) {
+      running = false;
+      window.removeEventListener("devicemotion", onDeviceMotion);
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+      }
+      if (monitorTimer !== null) {
+        clearInterval(monitorTimer);
+        monitorTimer = null;
+      }
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      releaseWakeLock();
+
+      btnToggle.textContent = "計測開始";
+      btnToggle.classList.remove("running");
+      speedVal.classList.add("stale");
+      updateFusionBadge();
+
+      if (resetText) {
+        setStatus("", "停止中", "「計測開始」で再開できます");
+      }
+    }
+
+    btnToggle.addEventListener("click", () => {
+      if (running) stopAll(true);
+      else startAll();
+    });
+
+    btnReset.addEventListener("click", () => {
+      maxSpeedKmh = 0;
+      maxVal.textContent = dispModeEl.value === "int" ? "0 km/h" : "0.0 km/h";
+    });
+
+    btnRelearn.addEventListener("click", resetAxisLearning);
+
+    lagRangeEl.addEventListener("input", () => {
+      lagValEl.textContent = Number(lagRangeEl.value).toFixed(2);
+    });
+
+    dispModeEl.addEventListener("change", () => {
+      maxVal.textContent = dispModeEl.value === "int"
+        ? `${Math.round(maxSpeedKmh)} km/h`
+        : `${maxSpeedKmh.toFixed(1)} km/h`;
+    });
+  </script>
+</body>
+</html>
