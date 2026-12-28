@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>GPS 速度計</title>
+  <title>GPS+IMU 高レスポンス速度計</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       padding: 0;
-      height: 100%;
+      min-height: 100%;
       background: #020617;
       color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
@@ -21,16 +21,16 @@
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      padding: calc(12px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
-      gap: 12px;
+      padding: calc(10px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));
+      gap: 10px;
     }
 
-    /* GPSステータスバー */
+    /* GPS＋フュージョンステータスカード */
     .status-card {
       background: #0f172a;
       border: 2px solid #334155;
       border-radius: 14px;
-      padding: 12px 14px;
+      padding: 10px 12px;
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -44,18 +44,18 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      gap: 6px;
     }
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      font-size: 16px;
+      gap: 7px;
+      font-size: 15px;
       font-weight: 700;
     }
     .dot {
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
       background: #64748b;
       flex-shrink: 0;
@@ -64,19 +64,28 @@
     .warn .dot { background: #f59e0b; box-shadow: 0 0 10px #f59e0b; }
     .err .dot  { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
 
-    .acc-pill {
-      font-size: 13px;
-      font-weight: 600;
+    .pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+    .pill {
+      font-size: 11px;
+      font-weight: 700;
       color: #cbd5e1;
       background: #1e293b;
-      padding: 4px 10px;
+      padding: 3px 8px;
       border-radius: 999px;
       font-variant-numeric: tabular-nums;
     }
+    .pill.fusion { background: #064e3b; color: #6ee7b7; border: 1px solid #10b981; }
+    .pill.learn  { background: #451a03; color: #fcd34d; border: 1px solid #f59e0b; }
+
     .status-sub {
       display: flex;
       justify-content: space-between;
-      font-size: 12px;
+      font-size: 11px;
       color: #94a3b8;
       font-variant-numeric: tabular-nums;
     }
@@ -89,332 +98,138 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      padding: 4px 0;
+      padding: 2px 0;
     }
     .speed-value {
-      font-size: min(32vw, 34svh);
+      font-size: min(36vw, 33svh);
       font-weight: 800;
-      line-height: 0.95;
-      letter-spacing: -0.03em;
+      line-height: 0.92;
+      letter-spacing: -0.04em;
       font-variant-numeric: tabular-nums;
       color: #38bdf8;
       transition: opacity 0.2s, color 0.2s;
     }
-    .speed-value.stale {
-      opacity: 0.4;
-      color: #94a3b8;
+    .speed-value.fused { color: #4ade80; }
+    .speed-value.stale { opacity: 0.38; color: #94a3b8; }
+
+    .speed-unit-row {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin-top: 6px;
     }
     .speed-unit {
-      font-size: min(7vw, 28px);
+      font-size: min(6.5vw, 24px);
       font-weight: 700;
       color: #94a3b8;
-      margin-top: 6px;
-      letter-spacing: 0.04em;
     }
-    .speed-note {
-      margin-top: 6px;
-      font-size: 13px;
-      color: #64748b;
-      min-height: 18px;
+    .gps-raw-badge {
+      font-size: 14px;
+      font-weight: 600;
+      color: #38bdf8;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      padding: 3px 10px;
+      border-radius: 999px;
       font-variant-numeric: tabular-nums;
     }
 
-    /* サブ数値（MAX・平均更新） */
+    /* 前後Gメーターバー */
+    .g-wrap {
+      width: 100%;
+      max-width: 340px;
+      margin-top: 12px;
+    }
+    .g-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      font-variant-numeric: tabular-nums;
+    }
+    .g-track {
+      position: relative;
+      height: 10px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .g-center {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #64748b;
+      transform: translateX(-50%);
+      z-index: 2;
+    }
+    .g-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 0%;
+      background: #4ade80;
+      transition: background-color 0.1s;
+    }
+
+    /* サブ数値 */
     .sub-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      gap: 8px;
     }
     .sub-box {
       background: #0f172a;
       border: 1px solid #1e293b;
       border-radius: 12px;
-      padding: 10px 12px;
+      padding: 8px 12px;
       display: flex;
       flex-direction: column;
       gap: 2px;
     }
-    .sub-box .k {
-      font-size: 11px;
-      color: #94a3b8;
-    }
+    .sub-box .k { font-size: 11px; color: #94a3b8; }
     .sub-box .v {
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
-      color: #f8fafc;
     }
 
-    /* 操作ボタン */
+    /* ボタン */
     .controls {
       display: grid;
       grid-template-columns: 2fr 1fr;
-      gap: 10px;
+      gap: 8px;
     }
     button {
-      padding: 16px 12px;
-      font-size: 17px;
+      padding: 15px 10px;
+      font-size: 16px;
       font-weight: 700;
       border: none;
-      border-radius: 14px;
+      border-radius: 13px;
       cursor: pointer;
     }
-    #btn-toggle {
-      background: #38bdf8;
-      color: #020617;
-    }
-    #btn-toggle.running {
-      background: #ef4444;
-      color: #ffffff;
-    }
+    #btn-toggle { background: #38bdf8; color: #020617; }
+    #btn-toggle.running { background: #ef4444; color: #fff; }
     #btn-reset {
       background: #1e293b;
       color: #e2e8f0;
       border: 1px solid #334155;
-      font-size: 15px;
+      font-size: 14px;
     }
 
-    /* 横画面対応 */
-    @media (orientation: landscape) and (max-height: 500px) {
-      body { gap: 8px; padding-top: 8px; padding-bottom: 8px; }
-      .speed-value { font-size: min(26vw, 44svh); }
-      .speed-unit { font-size: 18px; margin-top: 2px; }
-      .sub-box { padding: 6px 10px; }
-      .sub-box .v { font-size: 18px; }
-      button { padding: 10px; font-size: 15px; }
+    /* 折りたたみ設定パネル */
+    details {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 12px;
     }
-  </style>
-</head>
-<body>
-
-  <!-- GPS取得ステータス -->
-  <div class="status-card" id="status-card">
-    <div class="status-top">
-      <div class="badge">
-        <span class="dot"></span>
-        <span id="status-text">待機中</span>
-      </div>
-      <span class="acc-pill" id="acc-text">精度: -- m</span>
-    </div>
-    <div class="status-sub">
-      <span id="detail-text">「計測開始」を押してください</span>
-      <span id="age-text">最終受信: --</span>
-    </div>
-  </div>
-
-  <!-- 速度メイン表示 -->
-  <div class="speed-area">
-    <div class="speed-value stale" id="speed-val">--.-</div>
-    <div class="speed-unit">km/h</div>
-    <div class="speed-note" id="speed-note"></div>
-  </div>
-
-  <!-- サブ情報 -->
-  <div class="sub-grid">
-    <div class="sub-box">
-      <span class="k">最高速度 (MAX)</span>
-      <span class="v" id="max-val">0.0 km/h</span>
-    </div>
-    <div class="sub-box">
-      <span class="k">更新間隔 / 受信回数</span>
-      <span class="v" id="rate-val">-- s / 0</span>
-    </div>
-  </div>
-
-  <!-- ボタン -->
-  <div class="controls">
-    <button id="btn-toggle">計測開始</button>
-    <button id="btn-reset">MAXリセット</button>
-  </div>
-
-  <script>
-    const statusCard = document.getElementById("status-card");
-    const statusText = document.getElementById("status-text");
-    const accText    = document.getElementById("acc-text");
-    const detailText = document.getElementById("detail-text");
-    const ageText    = document.getElementById("age-text");
-
-    const speedVal   = document.getElementById("speed-val");
-    const speedNote  = document.getElementById("speed-note");
-    const maxVal     = document.getElementById("max-val");
-    const rateVal    = document.getElementById("rate-val");
-
-    const btnToggle  = document.getElementById("btn-toggle");
-    const btnReset   = document.getElementById("btn-reset");
-
-    let running = false;
-    let watchId = null;
-    let monitorTimer = null;
-    let wakeLock = null;
-
-    let maxSpeedKmh = 0;
-    let fixCount = 0;
-    let lastFixTime = null;
-    let lastIntervalSec = null;
-    let lastAccuracy = null;
-
-    // ステータス表示の更新（state: "", "ok", "warn", "err"）
-    function setStatus(state, title, detail) {
-      statusCard.className = "status-card" + (state ? " " + state : "");
-      statusText.textContent = title;
-      if (detail !== undefined) detailText.textContent = detail;
-    }
-
-    // 画面スリープ防止
-    async function requestWakeLock() {
-      if ("wakeLock" in navigator) {
-        try { wakeLock = await navigator.wakeLock.request("screen"); } catch {}
-      }
-    }
-    function releaseWakeLock() {
-      if (wakeLock) {
-        wakeLock.release().catch(() => {});
-        wakeLock = null;
-      }
-    }
-    document.addEventListener("visibilitychange", () => {
-      if (running && document.visibilityState === "visible") requestWakeLock();
-    });
-
-    // GPS受信成功時
-    function onGpsSuccess(pos) {
-      const now = performance.now();
-      if (lastFixTime !== null) {
-        lastIntervalSec = (now - lastFixTime) / 1000;
-      }
-      lastFixTime = now;
-      fixCount++;
-
-      const { speed, accuracy } = pos.coords;
-      lastAccuracy = accuracy;
-
-      accText.textContent = `精度: ±${accuracy != null ? accuracy.toFixed(0) : "--"} m`;
-      ageText.textContent = "最終受信: 0.0秒前";
-      rateVal.textContent = `${lastIntervalSec != null ? lastIntervalSec.toFixed(1) : "--"} s / ${fixCount}`;
-
-      // 精度に応じたステータス判定
-      if (accuracy != null && accuracy <= 15) {
-        setStatus("ok", "GPS 取得OK（良好）", "正常に測位しています");
-      } else if (accuracy != null && accuracy <= 35) {
-        setStatus("warn", "GPS 取得中（精度やや低）", "周囲の建物等の影響があります");
-      } else {
-        setStatus("warn", "GPS 精度低下", "空の開けた場所へ移動してください");
-      }
-
-      // 速度反映（iOSは停車・微速時に speed が null / -1 になる）
-      speedVal.classList.remove("stale");
-      if (speed !== null && speed >= 0) {
-        const kmh = speed * 3.6;
-        speedVal.textContent = kmh.toFixed(1);
-        speedNote.textContent = `生値: ${speed.toFixed(2)} m/s`;
-        if (kmh > maxSpeedKmh) {
-          maxSpeedKmh = kmh;
-          maxVal.textContent = `${maxSpeedKmh.toFixed(1)} km/h`;
-        }
-      } else {
-        speedVal.textContent = "0.0";
-        speedNote.textContent = "測位OK（停車中または速度未確定）";
-      }
-    }
-
-    // GPSエラー時
-    function onGpsError(err) {
-      if (err.code === 1) {
-        // 位置情報の許可拒否
-        setStatus("err", "GPS 許可エラー", "iPhoneの設定でSafariの位置情報を許可してください");
-        speedVal.classList.add("stale");
-        stopGps(false);
-      } else if (err.code === 2) {
-        setStatus("err", "GPS 取得不可", "衛星信号を受信できません（屋内・トンネル等）");
-        speedVal.classList.add("stale");
-      } else if (err.code === 3) {
-        setStatus("warn", "GPS タイムアウト", "再取得を試みています...");
-      } else {
-        setStatus("err", "GPS エラー", err.message || "不明なエラー");
-      }
-    }
-
-    // 0.5秒ごとに「信号の鮮度（途絶していないか）」を監視
-    function checkFreshness() {
-      if (!running) return;
-      if (lastFixTime === null) {
-        ageText.textContent = "最終受信: 未受信";
-        return;
-      }
-      const ageSec = (performance.now() - lastFixTime) / 1000;
-      ageText.textContent = `最終受信: ${ageSec.toFixed(1)}秒前`;
-
-      if (ageSec >= 6) {
-        setStatus("err", "GPS 信号途絶", "6秒以上更新がありません（速度は古い値です）");
-        speedVal.classList.add("stale");
-      } else if (ageSec >= 3) {
-        setStatus("warn", "GPS 更新遅延", "受信間隔が空いています");
-      }
-    }
-
-    function startGps() {
-      if (!("geolocation" in navigator)) {
-        setStatus("err", "GPS 非対応", "このブラウザは位置情報APIに対応していません");
-        return;
-      }
-
-      running = true;
-      fixCount = 0;
-      lastFixTime = null;
-      lastIntervalSec = null;
-      lastAccuracy = null;
-
-      speedVal.textContent = "--.-";
-      speedVal.classList.add("stale");
-      speedNote.textContent = "";
-      accText.textContent = "精度: -- m";
-      ageText.textContent = "最終受信: 測位待ち";
-      rateVal.textContent = "-- s / 0";
-
-      setStatus("warn", "GPS 測位中...", "衛星を探しています（屋外で数秒かかります）");
-
-      watchId = navigator.geolocation.watchPosition(onGpsSuccess, onGpsError, {
-        enableHighAccuracy: true,
-        maximumAge: 0,
-        timeout: 10000
-      });
-      monitorTimer = setInterval(checkFreshness, 500);
-      requestWakeLock();
-
-      btnToggle.textContent = "計測停止";
-      btnToggle.classList.add("running");
-    }
-
-    function stopGps(resetStatusText = true) {
-      running = false;
-      if (watchId !== null) {
-        navigator.geolocation.clearWatch(watchId);
-        watchId = null;
-      }
-      if (monitorTimer !== null) {
-        clearInterval(monitorTimer);
-        monitorTimer = null;
-      }
-      releaseWakeLock();
-
-      btnToggle.textContent = "計測開始";
-      btnToggle.classList.remove("running");
-      speedVal.classList.add("stale");
-
-      if (resetStatusText) {
-        setStatus("", "停止中", "「計測開始」で再開できます");
-      }
-    }
-
-    btnToggle.addEventListener("click", () => {
-      if (running) stopGps(true);
-      else startGps();
-    });
-
-    btnReset.addEventListener("click", () => {
-      maxSpeedKmh = 0;
-      maxVal.textContent = "0.0 km/h";
-    });
-  </script>
-</body>
-</html>
+    summary {
+      cursor: pointer;
+      color: #94a3b8;
+      font-weight: 600;
+      list-style: none;
